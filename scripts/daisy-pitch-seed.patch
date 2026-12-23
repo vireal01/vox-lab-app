@@ -1,0 +1,13 @@
+--- a/Effects/pitchshifter.h
++++ b/Effects/pitchshifter.h
+@@ -31,0 +32,2 @@
++inline uint32_t pitch_shifter_seed = 1;
++
+@@ -34,3 +36,2 @@
+-    static uint32_t seed = 1;
+-    seed                 = hash_xs32(seed);
+-    return seed;
++    pitch_shifter_seed = hash_xs32(pitch_shifter_seed);
++    return pitch_shifter_seed;
+@@ -69,0 +71 @@
++        pitch_shifter_seed = 1;

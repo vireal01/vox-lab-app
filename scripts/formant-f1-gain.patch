@@ -1,0 +1,93 @@
+--- a/TinyTTSTools/Vocoder/FormantVocoder.h
++++ b/TinyTTSTools/Vocoder/FormantVocoder.h
+@@ -107,6 +107,7 @@
+   float noisePhase_;  // Phase for noise generation
+   size_t maxSamples_;
+   std::vector<int16_t> audioBuffer_;  // Reusable buffer
++  std::vector<float> floatSamples_;  // Float staging before peak control
+
+   // Formant smoothing for natural transitions
+   float lastF1_, lastF2_, lastF3_;
+@@ -300,6 +301,22 @@
+         r;  // energy normalization keeping level stable across bandwidths
+   }
+
++  // Match unscaled center gain when mouthScale lowers F1.
++  // At resonance the denominator magnitude is
++  // (1-r) * sqrt((1-r)^2 + 4*r*sin(theta)^2). The first factor cancels
++  // when taking the ratio, since mouthScale changes only the frequency.
++  void configureMouthFormant(float frequency, float bandwidth) {
++    configureFormantFilter(f1Filter_, frequency, bandwidth);
++    if (frequency <= 0.0f || cfg_.mouthScale >= 1.0f) return;
++    const float r = sqrtf(-f1Filter_.a2);
++    const float theta = 2.0f * M_PI * frequency / sampleRate_;
++    const float width = f1Filter_.b0 * f1Filter_.b0;
++    const float scaled = sinf(theta);
++    const float reference = sinf(theta / cfg_.mouthScale);
++    f1Filter_.b0 *= sqrtf((width + 4.0f * r * scaled * scaled) /
++                         (width + 4.0f * r * reference * reference));
++  }
++
+   /// Apply formant filter and return processed sample
+   float applyFormantFilter(FormantFilter& filter, float input) {
+     float y = filter.b0 * input + filter.a1 * filter.y1 + filter.a2 * filter.y2;
+@@ -428,7 +445,7 @@
+     // comment on PhonemeSynthesisContext) so filters start from wherever
+     // the previous phoneme left off, and synthesizeSamples() glides them
+     // toward `params` over the attack window instead of snapping.
+-    configureFormantFilter(f1Filter_, lastF1_, params.bw1);
++    configureMouthFormant(lastF1_, params.bw1);
+     configureFormantFilter(f2Filter_, lastF2_, params.bw2);
+     configureFormantFilter(f3Filter_, lastF3_, params.bw3);
+     if (cfg_.enableF4) {
+@@ -497,6 +514,8 @@
+
+   /// Generate all samples for current phoneme into audio buffer
+   void synthesizeSamples(PhonemeSynthesisContext& ctx) {
++    float peak = 1.0f;
++    floatSamples_.resize(ctx.numSamples);
+     size_t overlapSamples =
+         static_cast<size_t>((cfg_.overlapMs / 1000.0f) * sampleRate_);
+     if (overlapSamples > ctx.numSamples / 2)
+@@ -542,7 +561,7 @@
+       lastF3_ = formantSmoothingFactor_ * lastF3_ +
+                 (1.0f - formantSmoothingFactor_) * tf3;
+       if ((i & 31) == 0) {
+-        configureFormantFilter(f1Filter_, lastF1_, ctx.params.bw1);
++        configureMouthFormant(lastF1_, ctx.params.bw1);
+         configureFormantFilter(f2Filter_, lastF2_, ctx.params.bw2);
+         configureFormantFilter(f3Filter_, lastF3_, ctx.params.bw3);
+       }
+@@ -619,10 +638,14 @@
+       sample *= envelope;
+       finalizeSampleNasalLP(sample, ctx.flags.nasal);
+       applyDeEsserIfNeeded(sample, ctx.flags);
+-      if (sample > 1.0f) sample = 1.0f - 0.5f * (sample - 1.0f);
+-      if (sample < -1.0f) sample = -1.0f - 0.5f * (sample + 1.0f);
+-      audioBuffer_[i] = (int16_t)(sample * 15000.0f);
++      floatSamples_[i] = sample;
++      peak = fmaxf(peak, fabsf(sample));
+     }
++    // Attenuate the whole phoneme equally before conversion. This preserves
++    // its waveform and leaves headroom for stress and RMS gains.
++    const float gain = 14500.0f / peak;
++    for (size_t i = 0; i < ctx.numSamples; ++i)
++      audioBuffer_[i] = static_cast<int16_t>(floatSamples_[i] * gain);
+   }
+
+   /// Adaptive RMS normalization (and mild limiting) per phoneme
+@@ -737,8 +760,13 @@
+   /// Apply final volume scaling (instance-wide volumeFactor_ combined with
+   /// the optional per-call PhonemeSynthesisParams::volume override)
+   void applyVolumeFactor(size_t numSamples, float callVolume = 1.0f) {
+-    float gain = volumeFactor_ * callVolume;
++    int peak = 1;
+     for (size_t i = 0; i < numSamples; ++i) {
++      const int magnitude = std::abs(static_cast<int>(audioBuffer_[i]));
++      if (magnitude > peak) peak = magnitude;
++    }
++    const float gain = fminf(volumeFactor_ * callVolume, 32766.0f / peak);
++    for (size_t i = 0; i < numSamples; ++i) {
+       int32_t v = (int32_t)(gain * audioBuffer_[i]);
+       if (v > 32767)
+         v = 32767;

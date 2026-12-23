@@ -1,0 +1,31 @@
+--- a/TinyTTSTools/Vocoder/FormantVocoder.h
++++ b/TinyTTSTools/Vocoder/FormantVocoder.h
+@@ -263,6 +263,7 @@
+     applySibilantPostProcessing(ctx.numSamples, ctx.flags);
+     applyCrossfade(ctx.numSamples);
+     applyVolumeFactor(ctx.numSamples, params.volume);
++    if (cfg_.overlapMs == 0.0f) fadePhoneEdges(ctx.numSamples);
+     out.write(reinterpret_cast<const uint8_t*>(audioBuffer_.data()),
+               ctx.numSamples * sizeof(int16_t));
+     return true;
+@@ -1031,6 +1032,20 @@
+     return {500.0f, 1500.0f, 2500.0f, 0.5f, 0.4f, 0.3f, 100.0f, 150.0f, 200.0f};
+   }
+
++  // Without overlap, a long vowel's exponential release can end above zero.
++  // Taper both edges without moving or overlapping any samples.
++  void fadePhoneEdges(size_t numSamples) {
++    const size_t frames = std::min<size_t>(sampleRate_ * 3 / 2000, numSamples / 2);
++    if (frames < 2) return;
++    for (size_t i = 0; i < frames; ++i) {
++      const float t = static_cast<float>(i) / static_cast<float>(frames - 1);
++      const float gain = t * t * (3.0f - 2.0f * t);
++      audioBuffer_[i] = static_cast<int16_t>(audioBuffer_[i] * gain);
++      const auto tail = numSamples - 1 - i;
++      audioBuffer_[tail] = static_cast<int16_t>(audioBuffer_[tail] * gain);
++    }
++  }
++
+   /// Generate natural speech amplitude envelope (vowel vs consonant)
+   /// Natural speech envelope (different shape for vowels vs consonants)
+   float generateEnvelope(float t, float duration) {

@@ -1,0 +1,8 @@
+--- a/TinyTTSTools/Vocoder/FormantVocoder.h
++++ b/TinyTTSTools/Vocoder/FormantVocoder.h
+@@ -152,3 +152,2 @@
+-    static uint32_t counter = 0;
+-    ++counter;
+-    return 1u + (counter * 2654435761u);
++    // The desktop renderer processes one clip per process.
++    return 1u + 2654435761u;
