@@ -1,6 +1,6 @@
 # VOX Lab for Android
 
-Offline Android 11+ voice design with PicoTTS, Formant, PSOLA, Diphone and DaisySP. The app renders a phrase on demand, plays the dry and processed versions, and reads and writes desktop VOX Lab version 1 JSON presets through the Android file picker.
+Offline Android 11+ voice design with PicoTTS, Formant, PSOLA, Diphone and DaisySP. The app automatically renders after a brief pause in edits. Dry and Wet play the current dry and processed versions. The app reads and writes desktop VOX Lab version 1 JSON presets through the Android file picker.
 
 ## Build and install
 
@@ -34,4 +34,5 @@ adb shell am instrument -w com.voxlab.android.test/com.voxlab.android.LabSmoke
 - `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest` built both APKs.
 - On a Pixel 9, `adb shell am instrument -w -e exportFixtures true com.voxlab.android.test/com.voxlab.android.LabSmoke` passed. The Compose UI was also exercised through effect selection, render, Wet playback and opening the preset dialog.
 - Pixel 9 fixtures rendered from the same JSON in desktop Voice Lab matched frame counts for all four engines. For “The moon is blue.” with Chorus, the maximum PCM difference across dry and wet outputs was four counts on the 16-bit scale.
-- APK inspection confirmed minimum SDK 30, ARM64 and x86-64, and no Internet permission. Manual listening, airplane-mode testing and an Android 11 device run remain open.
+- APK inspection confirmed minimum SDK 30, ARM64 and x86-64, and no Internet permission. Manual listening and an Android 11 device run remain open.
+- In airplane mode on an Android 14 emulator, rapid engine changes followed by a Pitch edit produced the current preview automatically. Dry and Wet both started playback.

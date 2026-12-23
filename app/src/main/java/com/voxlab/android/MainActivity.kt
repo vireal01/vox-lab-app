@@ -21,7 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,7 +72,14 @@ private fun LabScreen(schema: Schema) {
     }
     var audio by remember { mutableStateOf<Rendered?>(null) }
     var renderedPreset by remember { mutableStateOf<Preset?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var failedPreset by remember { mutableStateOf<Preset?>(null) }
+    var renderError by remember { mutableStateOf<String?>(null) }
+    val renderQueue = remember { Mutex() }
+    val renderInput = preset.copy(name = "")
+    val textLimit = if (preset.engine == "pico") 127 else 511
+    val canRender = preset.text.isNotBlank() && preset.text.toByteArray().size <= textLimit
+    val busy = canRender && renderedPreset != renderInput && failedPreset != renderInput
+    val preview = audio.takeIf { canRender && renderedPreset == renderInput }
     var section by remember { mutableIntStateOf(0) }
     var showPresets by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<Preset?>(null) }
@@ -89,10 +99,7 @@ private fun LabScreen(schema: Schema) {
     LaunchedEffect(preset) { storage.edit().putString("draft", preset.json().toString()).apply() }
 
     fun play(label: String, data: ByteArray) {
-        val seek = if (playing == label) {
-            stop()
-            return
-        } else player?.currentPosition ?: 0
+        val seek = if (playing == label) 0 else player?.currentPosition ?: 0
         stop()
         var next: MediaPlayer? = null
         try {
@@ -115,6 +122,28 @@ private fun LabScreen(schema: Schema) {
         } catch (error: Exception) {
             if (player === next) stop() else next?.release()
             message(error.message ?: "Could not play the preview.")
+        }
+    }
+
+    LaunchedEffect(renderInput) {
+        stop()
+        audio = null
+        renderedPreset = null
+        failedPreset = null
+        renderError = null
+        if (!canRender) return@LaunchedEffect
+        delay(250)
+        try {
+            val result = renderQueue.withLock {
+                withContext(Dispatchers.Default) { render(context, schema, renderInput) }
+            }
+            audio = result
+            renderedPreset = renderInput
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            renderError = error.message ?: "Render failed."
+            failedPreset = renderInput
         }
     }
 
@@ -250,39 +279,22 @@ private fun LabScreen(schema: Schema) {
         bottomBar = {
             Surface(color = panel, tonalElevation = 4.dp) {
                 Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    val current = renderedPreset?.copy(name = "") == preset.copy(name = "")
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else if (audio != null && !current)
-                        Text("Playing the last render", style = MaterialTheme.typography.labelMedium, color = muted)
+                    if (failedPreset == renderInput) {
+                        renderError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { audio?.let { play("Dry", it.dry) } }, enabled = audio != null,
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (playing == "Dry") "Stop" else "Dry") }
-                        OutlinedButton(
-                            onClick = { audio?.let { play("Wet", it.wet) } }, enabled = audio != null,
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (playing == "Wet") "Stop" else "Wet") }
+                            onClick = { preview?.let { play("Dry", it.dry) } },
+                            enabled = preview != null, modifier = Modifier.weight(1f),
+                        ) { Text("Dry") }
                         Button(
-                            modifier = Modifier.weight(1.45f),
-                            enabled = !busy && preset.text.isNotBlank(),
-                            onClick = {
-                                val snapshot = preset
-                                busy = true
-                                scope.launch {
-                                    try {
-                                        val result = withContext(Dispatchers.Default) { render(context, schema, snapshot) }
-                                        stop()
-                                        audio = result
-                                        renderedPreset = snapshot
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (error: Exception) {
-                                        message(error.message ?: "Render failed.")
-                                    } finally { busy = false }
-                                }
-                            },
-                        ) { Text(if (busy) "Rendering" else "Render") }
+                            onClick = { preview?.let { play("Wet", it.wet) } },
+                            enabled = preview != null, modifier = Modifier.weight(1f),
+                        ) { Text("Wet") }
                     }
                 }
             }
@@ -297,14 +309,13 @@ private fun LabScreen(schema: Schema) {
         ) {
             if (section == 0) {
                 Panel(preset.name.ifBlank { "Phrase" }) {
-                    val limit = if (preset.engine == "pico") 127 else 511
                     val count = preset.text.toByteArray().size
                     OutlinedTextField(
                         value = preset.text,
                         onValueChange = { preset = preset.copy(text = it.take(511), phones = emptyMap()) },
                         modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5,
-                        isError = count > limit,
-                        supportingText = { Text("$count / $limit UTF-8 bytes") },
+                        isError = count > textLimit,
+                        supportingText = { Text("$count / $textLimit UTF-8 bytes") },
                     )
                 }
                 Panel("Voice engine") {
